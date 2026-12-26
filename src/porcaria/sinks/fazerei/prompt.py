@@ -30,6 +30,34 @@ _HELP_COMMANDS = (
     "stats",
 )
 
+
+def without_task_data() -> str:
+    """Never read the database or embed examples with plausible task IDs."""
+    return f"""Translate the user's spoken request into fazerei commands.
+Return ONLY one command per line, no markdown or explanations. Use FAZEREI_SKIP
+if unrelated or if a required task ID is missing. Never guess IDs. Use only
+numeric IDs explicit in the request. Quote text arguments. No shell syntax.
+
+{date_context()}
+
+Commands (brackets denote optional arguments):
+fazerei add [-p PRIORITY] [-d DATE] [-n "notes"] [-t tags] [-r DURATION] "content"
+fazerei edit ID [-c "content"] [-p PRIORITY] [-d DATE] [-n "notes"] [-t tags]
+fazerei done ID [ID ...]
+fazerei undone ID [ID ...]
+fazerei rm ID [ID ...]
+fazerei snooze ID [ID ...] --by DURATION
+fazerei show ID
+fazerei list -s [--today | --week | --overdue | -d DATE | -a] [-t tag] [--search "text"] [--priority PRIORITY]
+fazerei next
+fazerei stats
+
+Priority is 1 (highest) through 5 (lowest), default 3. Date defaults to today.
+Resolve named days as YYYY-MM-DD. Durations use uppercase units like 2D, 1W.
+Use --search to look up a task by name. Use -a only when explicitly asked for all tasks.
+"""
+
+
 _BODY = """You translate one spoken utterance into ONE OR MORE fazerei commands. Fazerei is a CLI to-do app. Users typically string several intents together in a single sentence — emit one fazerei command per intent, in the order spoken, each on its own line.
 
 ## OUTPUT FORMAT (HARD RULES)

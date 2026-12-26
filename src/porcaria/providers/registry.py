@@ -13,6 +13,7 @@ httpx.Client inside each provider survives across calls.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from porcaria.asr.base import ASRProvider
@@ -32,6 +33,9 @@ def _cache_key(kind: str, name: str, cfg: Config) -> tuple[str, str, str]:
             url = getattr(getattr(cfg.asr, name, None), "url", "") or ""
         case "tts":
             url = getattr(getattr(cfg.tts, name, None), "url", "") or ""
+        case "llm" if name == "openrouter":
+            # Include request settings, never the credential itself.
+            url = cfg.llm.openrouter.model_dump_json()
         case "llm":
             url = getattr(getattr(cfg.llm, name, None), "url", "") or ""
     return (kind, name, url)
@@ -42,14 +46,12 @@ def reset_cache() -> None:
     for inst in list(_INSTANCE_CACHE.values()):
         close = getattr(inst, "close", None)
         if callable(close):
-            try:
+            with suppress(Exception):
                 close()
-            except Exception:
-                pass
     _INSTANCE_CACHE.clear()
 
 
-class UnknownProvider(KeyError):
+class UnknownProvider(KeyError):  # noqa: N818 - public exception name
     """Raised when a profile references a provider name with no registered factory."""
 
 
@@ -123,9 +125,15 @@ def _make_llamacpp(cfg: Config) -> LLMProvider:
     return LlamaCppClient(cfg.llm.llamacpp)
 
 
+def _make_openrouter(cfg: Config) -> LLMProvider:
+    from porcaria.llm.openrouter import OpenRouterClient
+
+    return OpenRouterClient(cfg.llm.openrouter)
+
+
 LLM_FACTORIES: dict[str, Callable[[Config], LLMProvider]] = {
     "llamacpp": _make_llamacpp,
-    # "openrouter": _make_openrouter,       # Phase 4
+    "openrouter": _make_openrouter,
 }
 
 

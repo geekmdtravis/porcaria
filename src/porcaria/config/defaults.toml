@@ -42,11 +42,9 @@ llm = "llamacpp"                              # key must match a [llm.<name>] se
 sinks = ["clipboard"]
 
 [profiles.travel]
-# Cloud-only profile — useful on a laptop where you don't want to run the
-# local model servers. API keys are read from the env vars named in each
-# provider section below.
-asr = "openai_whisper"
-tts = "openai_tts"
+# Local speech, optional text processing via OpenRouter.
+asr = "parakeet"
+tts = "kokoro"
 llm = "openrouter"
 sinks = ["clipboard"]
 
@@ -56,7 +54,7 @@ sinks = ["clipboard"]
 [asr.parakeet]
 # Local NVIDIA Parakeet server managed by `porcaria serve asr`.
 url = "http://127.0.0.1:5092"                 # where the server listens
-device = "cuda"                               # "cuda" (GPU) or "cpu" (much slower)
+device = "cuda"                               # Legacy client field. Select hardware in [servers.parakeet].
 model = "nvidia/parakeet-tdt-0.6b-v3"         # HuggingFace model id
 
 [asr.openai_whisper]
@@ -83,7 +81,7 @@ voices_url = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/mode
 # SHA256 integrity pins. Set to "" to disable the check (e.g. if you swap in
 # a custom quantization of the model).
 model_sha256  = "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
-voices_sha256 = "d19762d46cf0e6648cb28a7711df1637aad15818185d13f4ff840d57f2f6dfed"
+voices_sha256 = "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
 
 [tts.openai_tts]
 # Cloud TTS via OpenAI.
@@ -115,10 +113,14 @@ ctx_small = 8192                              # context window (tokens) — smal
 ctx_large = 32768                             # context window (tokens) — large
 
 [llm.openrouter]
-# Any model routable via OpenRouter. Swap models without changing code.
+# Read the raw key from $OPENROUTER_API_KEY_FILE or ~/.config/openrouter/api-key.
+# The environment variable below is a fallback if the default file is absent.
 api_key_env = "OPENROUTER_API_KEY"
-model = "anthropic/claude-sonnet-4-6"
+model = "deepseek/deepseek-v4.1-flash-1214"
 base_url = "https://openrouter.ai/api/v1"
+# Opt in to sending existing task lists and query results for name matching
+# and spoken summaries. Otherwise use numeric IDs and local read-back.
+share_task_data = false
 
 
 # ---------- capture ----------
@@ -184,7 +186,7 @@ binary = "llama-server"                       # must be on $PATH
 
 [servers.parakeet]
 port = 5092
-device = "cuda"                               # "cuda" (GPU) or "cpu" (slower)
+device = "auto"                               # Prefer CUDA when available, otherwise CPU. Can force "cuda" or "cpu".
 model = "nvidia/parakeet-tdt-0.6b-v3"
 python_executable = ""                        # blank → daemon's own interpreter
 

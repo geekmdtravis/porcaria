@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import email
 import email.parser
-import io
 import json
 import signal
 import struct
@@ -209,12 +208,17 @@ def _parse_multipart_file(body: bytes, content_type: str) -> bytes | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Parakeet ASR HTTP server")
     ap.add_argument("--port", type=int, default=5092)
-    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--device", default="auto")
     ap.add_argument("--model", default="nvidia/parakeet-tdt-0.6b-v3")
     args = ap.parse_args()
 
     global _MODEL
     from nano_parakeet import from_pretrained  # heavy; only at startup
+
+    if args.device == "auto":
+        import torch
+
+        args.device = "cuda" if torch.cuda.is_available() else "cpu"
 
     print(f"[parakeet] Loading {args.model} on {args.device}…", file=sys.stderr)
     _MODEL = from_pretrained(args.model, device=args.device)

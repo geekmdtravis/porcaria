@@ -16,7 +16,7 @@ def main(
             help=(
                 "Pass the transcript through the active LLM for punctuation, "
                 "capitalization, and lightweight rewording before it hits the sinks. "
-                "Off by default (raw ASR output is usually what you want)."
+                "Applies only to the default route."
             ),
         ),
     ] = False,
@@ -28,11 +28,12 @@ def main(
                 "Processing pipeline for the transcript. "
                 "'default' (the default) means no extra processing — the transcript "
                 "is handed straight off to the sinks. "
+                "'ask' sends the spoken request to the active LLM and delivers "
+                "its answer to the selected sinks. Each request stands alone. "
                 "'task' means the LLM interprets the utterance as a fazerei command "
                 "and executes it (use this for voice-driven task management). "
                 "'secret' means the LLM selects an allowed pass entry and copies it "
-                "to the clipboard. Routes and sinks are orthogonal for default/task; "
-                "secret does not allow sink fanout."
+                "to the clipboard. The secret route rejects --sinks."
             ),
         ),
     ] = "default",
@@ -41,11 +42,11 @@ def main(
         typer.Option(
             "--sinks",
             help=(
-                "Comma-separated list of write destinations for the transcript. "
+                "Comma-separated destinations for the transcript or answer. "
                 "Values: 'clipboard' (copy to system clipboard), 'note' (append to "
                 "a timestamped file under the quick-notes directory), 'speaker' "
                 "(synthesize and play back via the active TTS provider). "
-                "Combine with commas — e.g. 'clipboard,note' or 'clipboard,speaker'. "
+                "Use --route ask --sinks clipboard,speaker to copy and speak an answer. "
                 "If omitted, the active profile's `sinks` list is used."
             ),
         ),

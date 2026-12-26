@@ -117,7 +117,20 @@ def classify(argv: list[str], binary: str) -> str | None:
     return None
 
 
-def run_commands(cfg: FazereiCfg, llm_output: str) -> RunReport:
+def _explicit_targets(verb: str, args: list[str], allowed_ids: set[str]) -> bool:
+    if verb in {"add", "list", "today", "next", "stats"}:
+        return True
+    if verb == "edit":
+        # The private prompt requires the single ID before any edit options.
+        args = args[:1]
+    elif verb == "snooze" and len(args) >= 2 and args[-2] == "--by":
+        args = args[:-2]
+    return bool(args) and all(arg in allowed_ids for arg in args)
+
+
+def run_commands(
+    cfg: FazereiCfg, llm_output: str, *, allowed_ids: set[str] | None = None
+) -> RunReport:
     """Parse and execute the LLM's fazerei command lines.
 
     Signals:
@@ -150,6 +163,16 @@ def run_commands(cfg: FazereiCfg, llm_output: str) -> RunReport:
             )
             continue
 
+        if any(arg == "--db" or arg.startswith("--db=") or arg == "--stdin" for arg in argv[2:]):
+            report.outcomes.append(
+                CmdOutcome(line=line, verb="", ok=False, error="rejected: unsupported option")
+            )
+            continue
+        if allowed_ids is not None and not _explicit_targets(verb, argv[2:], allowed_ids):
+            report.outcomes.append(
+                CmdOutcome(line=line, verb="", ok=False, error="use only IDs in the request")
+            )
+            continue
         res = run(argv, timeout=30.0)
         outcome = CmdOutcome(
             line=line,

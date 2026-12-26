@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 
-from porcaria.config.schema import SecretCfg
+import httpx
+
+from porcaria.config.schema import Config, SecretCfg
 from porcaria.sinks.base import DictationContext, SinkResult
 from porcaria.sinks.secret.executor import SecretOutcome, SecretReport
 
@@ -12,6 +14,18 @@ _SECRET_REQUEST_RE = re.compile(
     r"\b(password|passphrase|secret|credential|credentials|login|token|api key|key)\b",
     re.IGNORECASE,
 )
+
+
+def local_provider(cfg: Config, *, asr: str | None = None) -> str:
+    """Keep both the spoken request and the allowed entry list on this machine."""
+    loopback = {"127.0.0.1", "localhost", "::1"}
+    if asr is not None and (
+        asr != "parakeet" or httpx.URL(cfg.asr.parakeet.url).host not in loopback
+    ):
+        raise ValueError("Secret dictation requires a local Parakeet server")
+    if httpx.URL(cfg.llm.llamacpp.url).host not in loopback:
+        raise ValueError("Secret selection requires a local llama.cpp server")
+    return "llamacpp"
 
 
 class SecretSink:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -30,7 +29,7 @@ url = "http://override.example.com:9999"
     assert cfg.active_profile == "travel"
     assert cfg.llm.llamacpp.url == "http://override.example.com:9999"
     # untouched default preserved
-    assert cfg.llm.openrouter.model == "anthropic/claude-sonnet-4-6"
+    assert cfg.llm.openrouter.model == "deepseek/deepseek-v4.1-flash-1214"
 
 
 def test_env_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -49,6 +48,8 @@ def test_profile_selector_accessor():
     assert prof.asr == "parakeet"
     assert prof.llm == "llamacpp"
     travel = cfg.profile("travel")
+    assert travel.asr == "parakeet"
+    assert travel.tts == "kokoro"
     assert travel.llm == "openrouter"
     with pytest.raises(KeyError):
         cfg.profile("does-not-exist")

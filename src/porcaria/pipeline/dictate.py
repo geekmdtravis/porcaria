@@ -14,14 +14,16 @@ from porcaria.audio import player
 from porcaria.capture import recorder
 from porcaria.capture.recorder import RecorderUnavailable
 from porcaria.config.schema import Config
+from porcaria.pipeline.ask import answer
 from porcaria.pipeline.clean import clean as clean_transcription
 from porcaria.pipeline.summarize import summarize_for_speech
 from porcaria.providers import get_asr, get_llm, get_tts
 from porcaria.sinks.base import DictationContext, SinkResult
 from porcaria.sinks.clipboard import ClipboardSink
-from porcaria.sinks.fazerei import FazereiSink, run_with_repair
+from porcaria.sinks.fazerei import run_task, share_task_data
 from porcaria.sinks.quick_note import QuickNoteSink
-from porcaria.sinks.secret import SecretSink, run_with_repair as run_secret_with_repair
+from porcaria.sinks.secret import SecretSink, local_provider
+from porcaria.sinks.secret import run_with_repair as run_secret_with_repair
 from porcaria.sinks.speaker import SpeakerSink
 
 log = logging.getLogger(__name__)
@@ -36,7 +38,7 @@ def _stage(label: str, t0: float) -> float:
 
 _START_TIME_KEY = "start_ns"
 
-_VALID_ROUTES = {"default", "task", "secret"}
+_VALID_ROUTES = {"default", "ask", "task", "secret"}
 _VALID_SINKS = {"clipboard", "note", "speaker"}
 
 
@@ -111,6 +113,7 @@ def stop_and_process(
 
     `route` is the processing pipeline:
       - "default" → no extra processing; hand off to sinks.
+      - "ask"     → answer the spoken request and send the reply to the sinks.
       - "task"    → LLM-interprets the transcript as a fazerei command and runs it.
       - "secret"  → LLM-selects an allowed pass entry and copies it to clipboard.
 
@@ -120,9 +123,8 @@ def stop_and_process(
       - None → fall back to the active profile's `sinks` list. An empty
         resolution triggers a console + desktop warning.
 
-    `route` and `sinks` are orthogonal for default/task routes: any route can
-    coexist with any explicit sinks. Secret never allows sink fanout; its own
-    pass-to-clipboard copy is the only delivery path.
+    The default, ask and task routes accept any combination of sinks.
+    Secret only copies through its own pass-to-clipboard path.
     """
     if not recorder.is_recording():
         return {"status": "not_recording"}
@@ -153,6 +155,12 @@ def stop_and_process(
     finally:
         live_state.set_recording(False)
     t_after_stop = _stage("recorder.stop", t_stop_start)
+    if route == "secret":
+        try:
+            local_provider(cfg, asr=prof.asr)
+        except ValueError as e:
+            notify.error("Secret unavailable", str(e))
+            raise
     notify.info("Dictation transcribing", f"{len(wav)//1024} KB queued…")
     asr = get_asr(cfg, prof.asr)
     t_before_asr = time.monotonic()
@@ -177,9 +185,15 @@ def stop_and_process(
         return {"status": "empty_transcript"}
 
     llm_output: str | None = None
-    if clean and route not in {"task", "secret"}:
-        # --clean: LLM cleanup for text that reaches sinks. Skipped for task-like
-        # routes because they have their own interpretation LLM calls.
+    if route == "ask":
+        try:
+            with live_state.phase("answering"):
+                llm_output = answer(get_llm(cfg, prof.llm), transcript)
+        except Exception as e:
+            # A question must never be spoken or copied as its own answer.
+            notify.error("Could not answer", f"{prof.llm}: {e}")
+            return {"status": "answer_failed", "provider": prof.llm, "error": str(e), "sinks": []}
+    elif clean and route == "default":
         try:
             with live_state.phase("cleaning"):
                 llm_output = clean_transcription(get_llm(cfg, prof.llm), transcript)
@@ -192,24 +206,22 @@ def stop_and_process(
 
     # Route processing. Task runs on the raw transcript (its LLM handles phrasing).
     if route == "task":
-        res = _handle_fazerei(cfg, transcript, prof_llm=prof.llm, tts_name=prof.tts, ctx=ctx)
+        res = _handle_fazerei(cfg, transcript, prof_llm=prof.llm, tts_name=prof.tts)
         sink_results.append({"route": "task", **res.__dict__})
     elif route == "secret":
-        res = _handle_secret(cfg, transcript, prof_llm=prof.llm, ctx=ctx)
+        res = _handle_secret(cfg, transcript, ctx=ctx)
         sink_results.append({"route": "secret", **res.__dict__})
 
-    # Sink fanout, orthogonal to route. Sinks receive the cleaned text when --clean is set.
-    text_for_sinks = llm_output if llm_output is not None else transcript
-    cleaned_arg = text_for_sinks if clean else None
+    # Each sink prefers the answer or cleaned text when available.
     t_sinks_start = time.monotonic()
     for name in sinks_resolved:
         if name == "clipboard":
-            r = ClipboardSink(cfg.sinks.clipboard).handle(transcript, cleaned_arg)
+            r = ClipboardSink(cfg.sinks.clipboard).handle(transcript, llm_output)
         elif name == "note":
-            r = QuickNoteSink(cfg.sinks.quick_note).handle(transcript, cleaned_arg)
+            r = QuickNoteSink(cfg.sinks.quick_note).handle(transcript, llm_output)
         elif name == "speaker":
             with live_state.phase("speaking"):
-                r = SpeakerSink(cfg, prof.tts).handle(transcript, cleaned_arg)
+                r = SpeakerSink(cfg, prof.tts).handle(transcript, llm_output)
         else:  # should be unreachable — _parse_sinks already validated
             raise ValueError(f"unhandled sink {name!r}")
         if not r.ok:
@@ -222,6 +234,7 @@ def stop_and_process(
         t_stop_start,
         transcript,
         sink_results,
+        route=route,
         llm_output=llm_output,
         t_stop=t_after_stop - t_stop_start,
         t_asr=t_after_asr - t_before_asr,
@@ -239,14 +252,11 @@ def _handle_fazerei(
     *,
     prof_llm: str,
     tts_name: str,
-    ctx: DictationContext,
 ) -> SinkResult:
     with live_state.phase("task"):
-        sink = FazereiSink(cfg.sinks.fazerei)
-        system = sink.system_prompt(ctx) or ""
-        llm = get_llm(cfg, prof_llm)
         try:
-            result, llm_output = run_with_repair(cfg.sinks.fazerei, llm, system, transcript)
+            llm = get_llm(cfg, prof_llm)
+            result, llm_output = run_task(cfg, llm, transcript)
         except Exception as e:
             notify.error("Task LLM failed", str(e))
             return SinkResult(ok=False, message=f"LLM call failed: {e}")
@@ -254,7 +264,9 @@ def _handle_fazerei(
         # Speak query results if any.
         if result.artifact and any(v in result.message for v in ("queried",)):
             try:
-                speak_text = summarize_for_speech(llm, result.artifact, original_question=transcript)
+                speak_text = result.artifact
+                if share_task_data(cfg, llm):
+                    speak_text = summarize_for_speech(llm, result.artifact, original_question=transcript)
                 _speak(cfg, tts_name, speak_text)
                 notify.info("Task query result", speak_text[:400])
             except Exception as e:
@@ -276,13 +288,12 @@ def _handle_secret(
     cfg: Config,
     transcript: str,
     *,
-    prof_llm: str,
     ctx: DictationContext,
 ) -> SinkResult:
     with live_state.phase("secret"):
         sink = SecretSink(cfg.sinks.secret)
         system = sink.system_prompt(ctx) or ""
-        llm = get_llm(cfg, prof_llm)
+        llm = get_llm(cfg, local_provider(cfg))
         try:
             result, llm_output = run_secret_with_repair(
                 cfg.sinks.secret, llm, system, transcript
@@ -359,6 +370,7 @@ def _finish(
     transcript: str,
     sink_results: list[dict],
     *,
+    route: str = "default",
     llm_output: str | None = None,
     t_stop: float = 0.0,
     t_asr: float = 0.0,
@@ -369,13 +381,15 @@ def _finish(
     # "processing" = after the user hit stop, excluding the recording duration.
     processing_ms = int((time.monotonic() - t_stop_start) * 1000)
     recording_ms = (total_ms - processing_ms) if total_ms is not None else None
-    char_count = len(transcript)
+    char_count = len(llm_output if llm_output is not None else transcript)
     destinations = _successful_destinations(sink_results)
     if destinations:
         # Describe what actually happened to the transcript:
         # "Dictation → clipboard", "Cleaned dictation → clipboard + note",
         # "Dictation → task + clipboard", etc.
         prefix = "Cleaned dictation" if llm_output is not None else "Dictation"
+        if route == "ask":
+            prefix = "Answer"
         summary = f"{prefix} → {' + '.join(destinations)}"
         notify.success(
             summary,

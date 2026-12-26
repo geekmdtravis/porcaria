@@ -118,9 +118,9 @@ def _kill(pid: int, *, timeout_s: float = 10.0) -> bool:
 
 def _llama_spec(cfg: Config, model: str) -> ServerSpec:
     s = cfg.servers.llamacpp
-    l = cfg.llm.llamacpp
-    ctx = l.ctx_small if model == "small" else l.ctx_large
-    hf = l.model_small if model == "small" else l.model_large
+    llama = cfg.llm.llamacpp
+    ctx = llama.ctx_small if model == "small" else llama.ctx_large
+    hf = llama.model_small if model == "small" else llama.model_large
     argv: list[str] = [
         s.binary,
         "-hf", hf,
@@ -139,7 +139,7 @@ def _llama_spec(cfg: Config, model: str) -> ServerSpec:
     return ServerSpec(
         name="llama",
         argv=argv,
-        health_url=f"{l.url}/health",
+        health_url=f"{llama.url}/health",
         health_timeout_s=240.0,
         extra_state={"model": model, "hf": hf},
     )
@@ -309,13 +309,25 @@ def _stop_one(name: str) -> dict:
 # --------------------------- public API ---------------------------
 
 
+def profile_servers(cfg: Config) -> list[str]:
+    """Local services managed by the active profile's start/stop keybindings."""
+    profile = cfg.profile()
+    return [
+        name for name in (profile.tts, profile.asr, profile.llm)
+        if name in {"kokoro", "parakeet", "llamacpp"}
+    ]
+
+
 def start_all(cfg: Config, model: str = "small") -> dict:
-    """Start llama, parakeet, kokoro. If llama is already running with a
-    different model, it is replaced; the others are left alone if healthy."""
+    """Start the active profile's local services. Leave cloud providers alone."""
+    servers = profile_servers(cfg)
     results: dict[str, dict] = {}
-    results["kokoro"] = _start_kokoro(cfg)
-    results["parakeet"] = _start_if_needed(_parakeet_spec(cfg))
-    results["llama"] = _start_llama(cfg, model)
+    if "kokoro" in servers:
+        results["kokoro"] = _start_kokoro(cfg)
+    if "parakeet" in servers:
+        results["parakeet"] = _start_if_needed(_parakeet_spec(cfg))
+    if "llamacpp" in servers:
+        results["llama"] = _start_llama(cfg, model)
     return {"model": model, "servers": results}
 
 
@@ -393,12 +405,11 @@ def start_one(cfg: Config, which: str, *, model: str = "small") -> dict:
             raise ValueError(f"which must be asr|tts|llm, got {which!r}")
 
 
-def stop_all() -> dict:
-    return {
-        "llama": _stop_one("llama"),
-        "parakeet": _stop_one("parakeet"),
-        "kokoro": _stop_one("kokoro"),
-    }
+def stop_all(cfg: Config | None = None) -> dict:
+    """Explicit --stop stops everything. A toggle only affects profile services."""
+    names = profile_servers(cfg) if cfg else ["kokoro", "parakeet", "llamacpp"]
+    processes = ["llama" if name == "llamacpp" else name for name in names]
+    return {name: _stop_one(name) for name in reversed(processes)}
 
 
 def stop_one(which: str) -> dict:
@@ -420,6 +431,13 @@ def health_snapshot(cfg: Config) -> dict:
         "kokoro": f"{cfg.tts.kokoro.url}/health",
     }
     out: dict[str, dict] = {}
+    if cfg.profile().llm == "openrouter":
+        from porcaria.llm.openrouter import key_configured
+
+        out["openrouter"] = {
+            "configured": key_configured(cfg.llm.openrouter),
+            "model": cfg.llm.openrouter.model,
+        }
     for name, url in targets.items():
         try:
             r = httpx.get(url, timeout=2.0)

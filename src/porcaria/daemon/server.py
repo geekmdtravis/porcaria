@@ -117,16 +117,17 @@ async def h_servers_stop(st: State, params: dict) -> dict:
 
 
 async def h_servers_toggle(st: State, params: dict) -> dict:
-    """If any supervised server is up, stop them all; otherwise start the full stack."""
+    """Toggle just the active profile's local services."""
     model = params.get("model", "small")
     if model not in {"small", "large"}:
         raise ValueError("model must be 'small' or 'large'")
-    health = await asyncio.to_thread(supervisor.health_snapshot, st.cfg)
-    running = any(v.get("ok") for v in health.values())
+    cfg = st.cfg
+    health = await asyncio.to_thread(supervisor.health_snapshot, cfg)
+    running = any(health[name].get("ok") for name in supervisor.profile_servers(cfg))
     if running:
-        result = await asyncio.to_thread(supervisor.stop_all)
+        result = await asyncio.to_thread(supervisor.stop_all, cfg)
         return {"action": "stopped", **result}
-    result = await asyncio.to_thread(supervisor.start_all, st.cfg, model)
+    result = await asyncio.to_thread(supervisor.start_all, cfg, model)
     return {"action": "started", **result}
 
 
@@ -195,24 +196,18 @@ async def h_dictate_toggle(st: State, params: dict) -> dict:
 
 async def h_task(st: State, params: dict) -> dict:
     """Run a free-form voice-style command through the fazerei sink without recording."""
-    from datetime import datetime
-
     from porcaria.providers import get_llm
-    from porcaria.sinks.base import DictationContext
-    from porcaria.sinks.fazerei import FazereiSink, run_with_repair
+    from porcaria.sinks.fazerei import run_task
 
     text = (params.get("text") or "").strip()
     if not text:
         raise ValueError("text required")
 
-    prof = st.cfg.profile()
-    sink = FazereiSink(st.cfg.sinks.fazerei)
-    ctx = DictationContext(now=datetime.now(), profile=prof.llm, extras={})
-    system = sink.system_prompt(ctx) or ""
+    cfg = st.cfg
 
     def _run() -> dict:
-        llm = get_llm(st.cfg, prof.llm)
-        result, llm_output = run_with_repair(st.cfg.sinks.fazerei, llm, system, text)
+        llm = get_llm(cfg, cfg.profile().llm)
+        result, llm_output = run_task(cfg, llm, text)
         return {
             "ok": result.ok,
             "message": result.message,
@@ -230,20 +225,21 @@ async def h_secret(st: State, params: dict) -> dict:
 
     from porcaria.providers import get_llm
     from porcaria.sinks.base import DictationContext
-    from porcaria.sinks.secret import SecretSink, run_with_repair
+    from porcaria.sinks.secret import SecretSink, local_provider, run_with_repair
 
     text = (params.get("text") or "").strip()
     if not text:
         raise ValueError("text required")
 
-    prof = st.cfg.profile()
-    sink = SecretSink(st.cfg.sinks.secret)
-    ctx = DictationContext(now=datetime.now(), profile=prof.llm, extras={})
-    system = sink.system_prompt(ctx) or ""
+    cfg = st.cfg
 
     def _run() -> dict:
-        llm = get_llm(st.cfg, prof.llm)
-        result, llm_output = run_with_repair(st.cfg.sinks.secret, llm, system, text)
+        provider = local_provider(cfg)
+        llm = get_llm(cfg, provider)
+        sink = SecretSink(cfg.sinks.secret)
+        ctx = DictationContext(now=datetime.now(), profile=provider, extras={})
+        system = sink.system_prompt(ctx) or ""
+        result, llm_output = run_with_repair(cfg.sinks.secret, llm, system, text)
         return {
             "ok": result.ok,
             "message": result.message,

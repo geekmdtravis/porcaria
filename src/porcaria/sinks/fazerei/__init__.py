@@ -1,7 +1,10 @@
 """Fazerei sink: voice → LLM-generated fazerei commands → safe execution."""
 from __future__ import annotations
 
-from porcaria.config.schema import FazereiCfg
+import re
+
+from porcaria.config.schema import Config, FazereiCfg
+from porcaria.llm.base import LLMProvider
 from porcaria.sinks.base import DictationContext, SinkResult
 from porcaria.sinks.fazerei.executor import RunReport
 
@@ -39,11 +42,28 @@ class FazereiSink:
         return _to_result(report)
 
 
+def share_task_data(cfg: Config, llm: LLMProvider) -> bool:
+    return llm.name == "llamacpp" or cfg.llm.openrouter.share_task_data
+
+
+def run_task(cfg: Config, llm: LLMProvider, transcript: str) -> tuple[SinkResult, str]:
+    """Use the same task privacy policy for voice and text requests."""
+    from porcaria.sinks.fazerei import prompt
+
+    tasks = cfg.sinks.fazerei
+    if share_task_data(cfg, llm):
+        return run_with_repair(tasks, llm, prompt.build(tasks), transcript)
+    ids = set(re.findall(r"\b[0-9]+\b", transcript))
+    return run_with_repair(tasks, llm, prompt.without_task_data(), transcript, allowed_ids=ids)
+
+
 def run_with_repair(
     cfg: FazereiCfg,
     llm,
     system_prompt: str,
     transcript: str,
+    *,
+    allowed_ids: set[str] | None = None,
 ) -> tuple[SinkResult, str]:
     """LLM call + parse + execute, with one repair retry on parse failure.
 
@@ -58,12 +78,17 @@ def run_with_repair(
     """
     from porcaria.sinks.fazerei.executor import run_commands
 
+    def execute(output: str) -> RunReport:
+        if allowed_ids is None:
+            return run_commands(cfg, output)
+        return run_commands(cfg, output, allowed_ids=allowed_ids)
+
     llm_output = llm.chat(system_prompt, transcript, temperature=0.0)
-    report = run_commands(cfg, llm_output)
+    report = execute(llm_output)
     if _should_repair(report):
         repair_msg = _build_repair_user_message(transcript, llm_output, report)
         llm_output = llm.chat(system_prompt, repair_msg, temperature=0.0)
-        report = run_commands(cfg, llm_output)
+        report = execute(llm_output)
     return _to_result(report), llm_output
 
 
@@ -127,4 +152,4 @@ def _to_result(report: RunReport) -> SinkResult:
     return result
 
 
-__all__ = ["FazereiSink", "RunReport", "run_with_repair"]
+__all__ = ["FazereiSink", "RunReport", "run_task", "run_with_repair", "share_task_data"]

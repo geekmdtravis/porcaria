@@ -5,7 +5,7 @@ import json
 import pytest
 
 from porcaria import live_state
-from porcaria.config.schema import Config, Profile
+from porcaria.config.schema import Config
 from porcaria.pipeline import dictate as dictate_pipeline
 from porcaria.sinks.base import SinkResult
 
@@ -160,7 +160,6 @@ def test_secret_not_found_notifies_warning(monkeypatch):
     result = dictate_pipeline._handle_secret(
         _cfg(),
         "copy my google password",
-        prof_llm="llamacpp",
         ctx=dictate_pipeline.DictationContext(
             now=__import__("datetime").datetime.now(), profile="test", extras={}
         ),
@@ -217,7 +216,6 @@ def test_secret_skip_notifies_warning_without_protocol_token(monkeypatch):
     result = dictate_pipeline._handle_secret(
         _cfg(),
         "never mind",
-        prof_llm="llamacpp",
         ctx=dictate_pipeline.DictationContext(
             now=__import__("datetime").datetime.now(), profile="test", extras={}
         ),

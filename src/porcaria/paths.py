@@ -20,6 +20,13 @@ def config_file() -> Path:
     return config_dir() / "config.toml"
 
 
+def openrouter_key_file() -> Path:
+    override = os.environ.get("OPENROUTER_API_KEY_FILE")
+    if override:
+        return expand(override)
+    return _xdg("XDG_CONFIG_HOME", ".config") / "openrouter" / "api-key"
+
+
 def runtime_dir() -> Path:
     val = os.environ.get("XDG_RUNTIME_DIR")
     base = Path(val) if val else Path("/tmp")

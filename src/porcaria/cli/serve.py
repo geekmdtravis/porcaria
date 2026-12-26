@@ -79,8 +79,7 @@ def all_(
 
     if toggle:
         _announce(
-            f"Toggling model servers (will start kokoro → parakeet → llama.cpp "
-            f"({model}) if stopped, or stop them if running)."
+            f"Toggling local services for the active profile (llama.cpp size if used: {model})."
         )
         resp = try_rpc("servers.toggle", {"model": model})
         if resp is None:
@@ -101,9 +100,9 @@ def all_(
         return
 
     _announce(
-        f"Starting kokoro → parakeet → llama.cpp ({model}). The daemon waits for "
+        f"Starting local services for the active profile (llama.cpp size if used: {model}). The daemon waits for "
         "each /health endpoint before starting the next, so first launch can take "
-        "a few minutes (model weights load on GPU). You'll see desktop notifications "
+        "a few minutes. You'll see desktop notifications "
         "as each service comes up."
     )
     resp = try_rpc("servers.start", {"which": "all", "model": model})

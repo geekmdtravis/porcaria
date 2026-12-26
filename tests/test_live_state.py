@@ -59,9 +59,8 @@ def test_phase_push_pop():
 def test_phase_cleanup_on_exception():
     build, _ = _fake_builder_factory()
     live_state.init(build_status=build)
-    with pytest.raises(RuntimeError):
-        with live_state.phase("cleaning"):
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError), live_state.phase("cleaning"):
+        raise RuntimeError("boom")
     snap = _read_file()
     assert snap["active"] == "idle"
     assert snap["phase_stack"] == []
@@ -113,9 +112,8 @@ def test_atomic_write_no_partial_clobber(monkeypatch):
 
     monkeypatch.setattr("porcaria.live_state.json.dumps", failing_dumps)
     # Trigger a write; it should swallow / log and leave the file untouched.
-    with pytest.raises(RuntimeError):
-        with live_state.phase("transcribing"):
-            pass
+    with pytest.raises(RuntimeError), live_state.phase("transcribing"):
+        pass
     assert live_state.status_path().read_text() == good
 
 
@@ -127,7 +125,7 @@ def test_teardown_unlinks_file():
     assert not live_state.status_path().exists()
 
 
-def test_concurrent_phase_threads_end_idle():
+def test_concurrent_phase_threads_end_idle(caplog):
     build, _ = _fake_builder_factory()
     live_state.init(build_status=build)
     barrier = threading.Barrier(8)
@@ -144,6 +142,7 @@ def test_concurrent_phase_threads_end_idle():
     for t in threads:
         t.join()
 
+    assert "status.json write failed" not in caplog.text
     snap = _read_file()
     assert snap["active"] == "idle"
     assert snap["phase_stack"] == []

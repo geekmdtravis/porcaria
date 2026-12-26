@@ -72,13 +72,12 @@ def _atomic_write(payload: dict) -> None:
     os.replace(tmp, path)
 
 
-def _write_fast() -> None:
-    """Merge current live fields onto the cached base dict and write."""
-    with _lock:
-        if _build_status is None:
-            return
-        merged = copy.deepcopy(_cached_full)
-        merged.update(_snapshot_live_locked())
+def _write_locked() -> None:
+    """Serialize snapshots and replacement of the shared status.json.tmp under _lock."""
+    if _build_status is None:
+        return
+    merged = copy.deepcopy(_cached_full)
+    merged.update(_snapshot_live_locked())
     try:
         _atomic_write(merged)
     except OSError as e:
@@ -99,12 +98,7 @@ def _rebuild_and_write() -> None:
         if _build_status is None:
             return
         _cached_full = base
-        merged = copy.deepcopy(_cached_full)
-        merged.update(_snapshot_live_locked())
-    try:
-        _atomic_write(merged)
-    except OSError as e:
-        log.warning("status.json write failed: %s", e)
+        _write_locked()
 
 
 async def _refresher_loop() -> None:
@@ -154,14 +148,14 @@ def set_recording(value: bool) -> None:
     global _recording
     with _lock:
         _recording = bool(value)
-    _write_fast()
+        _write_locked()
 
 
 @contextlib.contextmanager
 def phase(name: str) -> Iterator[None]:
     with _lock:
         _phase_stack.append(name)
-    _write_fast()
+        _write_locked()
     try:
         yield
     finally:
@@ -170,7 +164,7 @@ def phase(name: str) -> Iterator[None]:
                 if _phase_stack[i] == name:
                     del _phase_stack[i]
                     break
-        _write_fast()
+            _write_locked()
 
 
 def _reset_for_tests() -> None:

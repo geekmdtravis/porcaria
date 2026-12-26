@@ -58,7 +58,7 @@ class KokoroCfg(_Strict):
     )
     # Empty string disables hash check (e.g. when pointing at a custom quantization).
     model_sha256: str = "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
-    voices_sha256: str = "d19762d46cf0e6648cb28a7711df1637aad15818185d13f4ff840d57f2f6dfed"
+    voices_sha256: str = "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
 
 
 class OpenAITTSCfg(_Strict):
@@ -98,8 +98,9 @@ class LlamaCppCfg(_Strict):
 
 class OpenRouterCfg(_Strict):
     api_key_env: str = "OPENROUTER_API_KEY"
-    model: str = "anthropic/claude-sonnet-4-6"
+    model: str = "deepseek/deepseek-v4.1-flash-1214"
     base_url: str = "https://openrouter.ai/api/v1"
+    share_task_data: bool = False
 
 
 class LLMCfg(_Strict):
@@ -170,7 +171,7 @@ class LlamaServerCfg(_Strict):
 
 class ParakeetServerCfg(_Strict):
     port: int = 5092
-    device: str = "cuda"
+    device: str = "auto"
     model: str = "nvidia/parakeet-tdt-0.6b-v3"
     python_executable: str = ""  # blank → sys.executable
 
